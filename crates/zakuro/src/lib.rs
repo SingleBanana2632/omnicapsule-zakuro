@@ -76,14 +76,14 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
             std::process::exit(2);
         }
     };
-    let mut settings = Settings::load();
+    let mut settings = Settings::load(options.data.as_deref());
     // the console's own number, made the first time and kept, it tells this one apart from others over local wireless
     if settings.console_id == 0 {
         use std::hash::{BuildHasher, Hasher};
         let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
         hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos()));
         settings.console_id = hasher.finish() | 1;
-        settings.save();
+        settings.save(options.data.as_deref());
     }
 
     let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
@@ -820,7 +820,7 @@ impl App {
             Some(own) => own.layout = Some(layout),
             None => self.settings.layout = layout,
         }
-        self.settings.save();
+        self.settings.save(self.options.data.as_deref());
         self.active = self.settings.for_game(self.program_id());
         self.apply_layout();
     }
@@ -967,7 +967,7 @@ impl App {
 
     /// saves the settings and puts to use what can change right away
     fn apply_settings(&mut self) {
-        self.settings.save();
+        self.settings.save(self.options.data.as_deref());
         self.active = self.settings.for_game(self.program_id());
         if let Some(game) = &mut self.game {
             if game.system.gpu.interpolates() != self.active.frame_interpolation {
@@ -1208,7 +1208,7 @@ impl App {
             Action::ChooseFolder => {
                 if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                     self.settings.games = Some(folder.clone());
-                    self.settings.save();
+                    self.settings.save(self.options.data.as_deref());
                     self.library.scan(&folder);
                 }
             }
@@ -1245,7 +1245,7 @@ impl App {
                     .pick_file();
                 if let Some(file) = picked {
                     self.settings.background = Some(file);
-                    self.settings.save();
+                    self.settings.save(self.options.data.as_deref());
                 }
             }
             Action::Rescan => {
@@ -1285,7 +1285,7 @@ impl App {
                     if on {
                         names.push(cheat.name.clone());
                     }
-                    self.settings.save();
+                    self.settings.save(self.options.data.as_deref());
                 } else {
                     self.save_cheats();
                 }

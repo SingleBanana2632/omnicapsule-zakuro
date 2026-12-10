@@ -700,8 +700,8 @@ impl Settings {
     }
 
     /// the saved settings, or the defaults when there are none
-    pub fn load() -> Settings {
-        let Some(path) = path() else { return Settings::default() };
+    pub fn load(data: Option<&str>) -> Settings {
+        let Some(path) = path_for(data) else { return Settings::default() };
         match std::fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
                 // kept aside, the next save would write over it
@@ -714,8 +714,8 @@ impl Settings {
         }
     }
 
-    pub fn save(&self) {
-        let Some(path) = path() else { return };
+    pub fn save(&self, data: Option<&str>) {
+        let Some(path) = path_for(data) else { return };
         let written = toml::to_string_pretty(self)
             .map_err(|error| error.to_string())
             .and_then(|text| write(&path, &text).map_err(|error| error.to_string()));
@@ -730,6 +730,14 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, text)
+}
+
+/// in the data dir when one was given, so a portable install keeps its settings w/ its saves
+fn path_for(data: Option<&str>) -> Option<PathBuf> {
+    match data {
+        Some(dir) => Some(Path::new(dir).join("settings.toml")),
+        None => path(),
+    }
 }
 
 /// the system's place for a program's settings
@@ -819,6 +827,12 @@ mod tests {
         let own = &settings.per_game[&game_key(0x0004_0000_0012_3400)];
         assert_eq!(own.layout, None);
         assert_eq!(own.resolution, Some(4));
+    }
+
+    #[test]
+    fn the_settings_file_follows_the_data_dir() {
+        assert_eq!(path_for(Some("portable")), Some(Path::new("portable").join("settings.toml")));
+        assert_eq!(path_for(None), path());
     }
 
     #[test]

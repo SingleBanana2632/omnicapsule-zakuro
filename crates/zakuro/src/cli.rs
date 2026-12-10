@@ -76,7 +76,7 @@ options:
   --fast-forward <n>               fast forward at most n times the console's speed
   --state-save <file>              with --headless, save the state to file after the frames
   --state-load <file>              start the game from a state saved to file
-  --data <dir>                     where saves live (default: the system's
+  --data <dir>                     where saves and settings live (default: the system's
                                    place for data, ~/.local/share/zakuro,
                                    ~/Library/Application Support/zakuro or
                                    %APPDATA%\\zakuro)
