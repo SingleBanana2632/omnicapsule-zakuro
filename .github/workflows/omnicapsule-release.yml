@@ -1,0 +1,97 @@
+# Builds zakuro (this repo) and 3dsrecomp (omnicapsule-3dsrecomp, branch omnicapsule) for Windows and
+# Linux, and publishes them as one bundle release build-<zakuro sha7>-<3dsrecomp sha7>.
+# Runs on every push to omnicapsule and on demand (the sync job dispatches it when only 3dsrecomp moved).
+name: OmniCapsule release
+on:
+  push:
+    branches: [omnicapsule]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+concurrency: { group: release, cancel-in-progress: true }
+permissions:
+  contents: write
+jobs:
+  prep:
+    runs-on: ubuntu-24.04
+    outputs:
+      z7: ${{ steps.v.outputs.z7 }}
+      r7: ${{ steps.v.outputs.r7 }}
+      rfull: ${{ steps.v.outputs.rfull }}
+    steps:
+      - id: v
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          rfull=$(gh api repos/SingleBanana2632/omnicapsule-3dsrecomp/commits/omnicapsule -q .sha)
+          echo "z7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "r7=${rfull::7}" >> "$GITHUB_OUTPUT"
+          echo "rfull=$rfull" >> "$GITHUB_OUTPUT"
+  build:
+    needs: prep
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, asset: omnicapsule-3ds-windows-x64.zip, exe: .exe }
+          - { os: ubuntu-24.04, asset: omnicapsule-3ds-linux-x64.tar.gz, exe: '' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SingleBanana2632/omnicapsule-3dsrecomp
+          ref: ${{ needs.prep.outputs.rfull }}
+          path: 3dsrecomp
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ". -> target\n3dsrecomp -> target" }
+      - name: Build zakuro
+        run: cargo build --release --locked -p zakuro
+      - name: Build 3dsrecomp
+        working-directory: 3dsrecomp
+        run: cargo build --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/bin
+          cp "target/release/zakuro${{ matrix.exe }}" "3dsrecomp/target/release/3dsrecomp${{ matrix.exe }}" dist/bin/
+          cp LICENSE dist/LICENSE-zakuro.txt
+          cat > dist/README.txt <<EOF
+          OmniCapsule 3DS bundle: the zakuro runtime and the 3dsrecomp recompiler, built by omnicapsule-zakuro.
+          zakuro     https://github.com/fearkov/zakuro      (fork commit ${GITHUB_SHA}, MIT, see LICENSE-zakuro.txt)
+          3dsrecomp  https://github.com/fearkov/3dsrecomp   (fork commit ${{ needs.prep.outputs.rfull }})
+          No game data is included. Games are prepared on your machine from your own dumps.
+          EOF
+      - name: Check (both binaries present, no ROM or save data)
+        shell: bash
+        run: |
+          for f in "bin/zakuro${{ matrix.exe }}" "bin/3dsrecomp${{ matrix.exe }}"; do
+            test -f "dist/$f" || { echo "::error::missing dist/$f"; exit 1; }
+          done
+          if find dist -type f | grep -Ei '\.(nds|srl|gba|sav|3ds|cxi|cci|cia)$'; then
+            echo "::error::game data in the package"; exit 1
+          fi
+      - name: Archive
+        shell: bash
+        run: |
+          a="${{ matrix.asset }}"
+          if [[ "$a" == *.zip ]]; then (cd dist && 7z a -tzip "../$a" . >/dev/null); else tar -czf "$a" -C dist .; fi
+          sha256sum "$a" > "$a.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}*
+  release:
+    needs: [prep, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag="build-${{ needs.prep.outputs.z7 }}-${{ needs.prep.outputs.r7 }}"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && { echo "$tag exists"; exit 0; }
+          gh release create "$tag" out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" \
+            --notes "OmniCapsule 3DS bundle (Windows + Linux x86-64): zakuro ${GITHUB_SHA}, 3dsrecomp ${{ needs.prep.outputs.rfull }}. No game data included."
